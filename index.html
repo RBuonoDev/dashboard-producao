@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor de Produção</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* VOICE: sala de controle da fábrica — exato, calmo, legível de longe na TV do chão de fábrica
+   IDEA: folha de dados de engenharia / painel sinótico de CLP
+   PICTURE: mapa de máquinas com status por cor + gráfico de produção hora a hora vs meta
+   COLOUR and TYPE: faixa cobalto, branco, zonas #eef2ff; status verde/vermelho/âmbar/violeta; Space Grotesk + Inter
+   LAYOUT: faixa de título, KPIs, gráfico + paradas ativas, grade de máquinas, ranking e eventos */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--zone:light-dark(#eef2ff,#121831);--line:light-dark(#d6ddf5,#232c4d);
+--ink:light-dark(#0b1020,#e8ecfb);--muted:light-dark(#55607e,#97a2c4);--cobalt:#1240e0;
+--ok:light-dark(#15803d,#34d399);--stop:light-dark(#dc2626,#f87171);--mnt:light-dark(#b45309,#fbbf24);--setup:light-dark(#7c3aed,#a78bfa)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif}
+.strip{background:var(--cobalt);color:#fff;padding:14px max(5vw,16px);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+.strip h1{margin:0;font-size:20px;font-weight:600}
+.strip .meta{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:14px}
+.live{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.14);padding:4px 10px;border-radius:99px;white-space:nowrap}
+.live i{width:8px;height:8px;border-radius:50%;background:#4ade80;animation:p 1.6s infinite}
+.live.demo i{background:#fbbf24}
+@keyframes p{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.live i{animation:none}}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(18px,3vw,36px) max(5vw,16px)}
+.head{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between;margin-bottom:20px}
+.head h2{margin:0;font-size:clamp(26px,3.6vw,40px);line-height:1.08;font-weight:600;text-wrap:balance}
+.head p{margin:0;color:var(--muted);font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.kpi{background:var(--bg);padding:16px 18px}
+.kpi .l{font-size:13px;color:var(--muted)}
+.kpi .num{font-size:clamp(28px,3.4vw,40px);font-weight:600;line-height:1.1;margin:2px 0;white-space:nowrap}
+.kpi .s{font-size:13px;color:var(--muted)}
+.bar{height:6px;background:var(--zone);border-radius:3px;margin-top:8px;overflow:hidden}
+.bar b{display:block;height:100%;background:var(--cobalt);border-radius:3px;transition:width .6s}
+.grid2{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;margin-top:20px}
+.panel{background:var(--zone);border-radius:10px;padding:18px}
+.panel h3{margin:0 0 4px;font:600 16px "Space Grotesk",Inter,sans-serif}
+.panel .sub{font-size:13px;color:var(--muted);margin:0 0 10px}
+.fig{position:relative;min-height:280px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+.stops{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:300px;overflow:auto}
+.stops li{background:var(--bg);border-radius:8px;padding:10px 12px;border-left:4px solid var(--c);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
+.stops .t{font-weight:600}.stops .m{font-size:13px;color:var(--muted)}
+.stops .d{grid-row:span 2;align-self:center;font:600 20px "Space Grotesk",sans-serif;white-space:nowrap;color:var(--c)}
+.empty{color:var(--muted);font-size:14px;padding:16px 0}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:28px 0 12px}
+.toolbar h3{margin:0;font:600 20px "Space Grotesk",Inter,sans-serif}
+.filters{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.chip:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #6b8bff;outline-offset:2px}
+select{font:16px Inter,sans-serif;min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.machines{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.mc{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);border-top:5px solid var(--c);display:grid;gap:6px}
+.mc .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.mc .n{font-weight:600}.mc .id{font-size:13px;color:var(--muted)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
+.mc .row{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);gap:8px}
+.mc .row b{color:var(--ink);font-weight:600;white-space:nowrap}
+.mc .why{font-size:13px;color:var(--c);font-weight:500;min-height:20px}
+.mc .bar b{background:var(--c)}
+.rank{display:grid;gap:7px}
+.rk{display:grid;grid-template-columns:9em minmax(0,1fr) 3.5em;gap:10px;align-items:center;font-size:14px}
+.rk .tr{height:14px;background:var(--bg);border-radius:4px;overflow:hidden}
+.rk .tr b{display:block;height:100%;border-radius:4px;transition:width .6s}
+.rk .v{text-align:right;font-weight:600;white-space:nowrap}
+.rk .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line)}
+.scroll{overflow-x:auto;max-height:330px}
+.foot{margin-top:28px;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
+.foot a{color:var(--cobalt);font-weight:600}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.rk{grid-template-columns:7em minmax(0,1fr) 3.2em;font-size:13px}.machines{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.mc{padding:10px}}
+@media(max-width:420px){.machines{grid-template-columns:minmax(0,1fr)}}
+/* ---- abas e ordens ---- */
+.tabs{background:var(--cobalt);padding:0 max(5vw,16px);display:flex;gap:4px;border-top:1px solid rgba(255,255,255,.18)}
+.tabs a{color:rgba(255,255,255,.78);text-decoration:none;font-weight:500;padding:12px 14px;min-height:44px;border-bottom:3px solid transparent;white-space:nowrap}
+.tabs a[aria-current=page]{color:#fff;border-bottom-color:#fff}
+.tabs a:focus-visible{outline:3px solid #fff;outline-offset:-3px}
+[hidden]{display:none!important}
+.opgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+form.panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+form .full{grid-column:1/-1}
+label{display:grid;gap:4px;font-size:14px;font-weight:500}
+label small{font-weight:400;color:var(--muted)}
+input,form select{font:16px Inter,sans-serif;min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+input:focus-visible,form select:focus-visible{outline:3px solid #6b8bff;outline-offset:1px}
+.check{display:flex;gap:10px;align-items:center;font-weight:400}
+.check input{width:20px;min-height:20px;height:20px}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--cobalt);background:var(--cobalt);color:#fff;cursor:pointer}
+.btn.sec{background:transparent;color:var(--cobalt)}
+:root[data-theme=dark] .btn.sec{color:#8fa7ff;border-color:#8fa7ff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.sec{color:#8fa7ff;border-color:#8fa7ff}}
+.btn.sm{min-height:36px;padding:0 12px;font-size:13px}
+.btn.del{background:transparent;border-color:var(--line);color:var(--stop)}
+.btn:focus-visible{outline:3px solid #6b8bff;outline-offset:2px}
+.msg{border-radius:10px;padding:14px 16px;font-size:14px}
+.msg.ok{background:color-mix(in srgb,var(--ok) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--ok) 40%,transparent)}
+.msg.err{background:color-mix(in srgb,var(--stop) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--stop) 40%,transparent);color:var(--stop)}
+.msg b{font-family:"Space Grotesk",sans-serif}
+.msg ul{margin:6px 0 0;padding-left:18px}
+.calc{font-size:14px}
+.calc dl{margin:0;display:grid;gap:8px}
+.calc dt{font-weight:600}.calc dd{margin:0;color:var(--muted)}
+.ot td{vertical-align:middle}.ot td:first-child,.ot .prog{white-space:nowrap}
+.ot .prog{width:110px}
+.ot .ap{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:230px}
+.ot .ap input{width:70px;min-height:36px;padding:0 8px;font-size:14px}
+.ot select{min-height:36px;font-size:14px;padding:0 6px;width:auto}
+.mc .op{font-size:13px;background:var(--zone);border-radius:6px;padding:6px 8px}
+.mc .op b{font-weight:600}
+@media(max-width:900px){.opgrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){form.panel{grid-template-columns:minmax(0,1fr)}.ot td{white-space:normal}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <h1>Monitor de Produção · Planta 1</h1>
+  <div class="meta">
+    <span id="modo" class="live"><i></i><span id="modoTxt">Conectando…</span></span>
+    <span>Atualizado: <b id="hora">--</b></span>
+  </div>
+</header>
+<nav class="tabs" aria-label="Seções">
+  <a href="#painel" id="tabPainel">Painel</a>
+  <a href="#ordens" id="tabOrdens">Ordens de produção</a>
+</nav>
+
+<!-- ======================= PAINEL ======================= -->
+<main class="wrap" id="viewPainel">
+  <div class="head">
+    <h2 id="titulo">Carregando dados da produção…</h2>
+    <p id="subtitulo">Turno atual · atualização a cada 2 s</p>
+  </div>
+
+  <section class="kpis" id="kpis" aria-label="Indicadores principais"></section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h3>Produção por hora × meta</h3>
+      <p class="sub">Peças boas nas últimas 12 horas; a barra mais clara é a hora em andamento</p>
+      <div class="legend"><span style="--c:var(--cobalt)">Produzido</span><span style="--c:var(--stop)">Meta (85% da capacidade)</span></div>
+      <div class="fig"><svg id="chart" role="img" aria-label="Gráfico de produção por hora"></svg></div>
+    </section>
+    <section class="panel">
+      <h3>Máquinas paradas agora</h3>
+      <p class="sub">Ordenadas pelo tempo de parada</p>
+      <ul class="stops" id="stops"></ul>
+    </section>
+  </div>
+
+  <div class="toolbar">
+    <h3>Máquinas</h3>
+    <div class="filters" id="fStatus"></div>
+    <select id="fSetor" aria-label="Filtrar por setor"><option value="">Todos os setores</option></select>
+  </div>
+  <section class="machines" id="machines" aria-live="polite"></section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h3>Ranking de OEE por máquina</h3>
+      <p class="sub">Disponibilidade × desempenho × qualidade no turno</p>
+      <div class="rank" id="rank"></div>
+    </section>
+    <section class="panel">
+      <h3>Últimos eventos de parada</h3>
+      <p class="sub">Registro automático quando uma máquina deixa de operar</p>
+      <div class="scroll"><table><thead><tr><th>Hora</th><th>Máquina</th><th>Motivo</th></tr></thead><tbody id="eventos"></tbody></table></div>
+    </section>
+  </div>
+
+  <footer class="foot">
+    <span>Produção = simulação das máquinas + ordens apontadas na aba "Ordens de produção".</span>
+    <a class="csvlink" href="/api/export.csv" hidden>Exportar CSV das máquinas</a>
+  </footer>
+</main>
+
+<!-- ======================= ORDENS ======================= -->
+<main class="wrap" id="viewOrdens" hidden>
+  <div class="head">
+    <h2>Ordens de produção</h2>
+    <p>Cada ordem salva entra no cálculo do painel na hora</p>
+  </div>
+
+  <div class="opgrid">
+    <form class="panel" id="formOrdem" novalidate>
+      <h3 class="full">Adicionar ordem</h3>
+      <label>Nº da ordem <small>vazio = automático</small><input id="oNumero" name="numero" placeholder="OP-2026-0005" autocomplete="off"></label>
+      <label>Status
+        <select id="oStatus" name="status"><option>Em produção</option><option>Planejada</option><option>Concluída</option></select>
+      </label>
+      <label class="full">Produto<input id="oProduto" name="produto" required placeholder="Ex.: Tampa plástica 50 mm"></label>
+      <label>Máquina<select id="oMaquina" name="maquina_id" required></select></label>
+      <label>Operador<input id="oOperador" name="operador" placeholder="Nome do operador"></label>
+      <label>Quantidade planejada<input id="oPlan" name="qtd_planejada" type="number" min="1" inputmode="numeric" required></label>
+      <label>Peças boas produzidas<input id="oBoa" name="qtd_boa" type="number" min="0" inputmode="numeric" value="0"></label>
+      <label>Refugo (peças ruins)<input id="oRef" name="refugo" type="number" min="0" inputmode="numeric" value="0"></label>
+      <label>Tempo de parada (min)<input id="oParada" name="parada_min" type="number" min="0" inputmode="numeric" value="0"></label>
+      <label class="full">Motivo da parada
+        <select id="oMotivo" name="motivo_parada">
+          <option value="">Sem parada</option><option>Falta de material</option><option>Quebra mecânica</option><option>Troca de ferramenta</option><option>Ajuste de qualidade</option><option>Falta de operador</option><option>Falha elétrica</option><option>Setup / troca de produto</option><option>Manutenção corretiva</option>
+        </select>
+      </label>
+      <label class="check full"><input type="checkbox" id="oPararAgora" name="parar_agora"> Deixar a máquina parada agora pelo tempo informado</label>
+      <div class="btns full">
+        <button class="btn" type="submit">Salvar ordem</button>
+        <button class="btn sec" type="button" id="btnExemplo">Preencher exemplo</button>
+      </div>
+      <div id="msg" class="full" aria-live="polite"></div>
+    </form>
+
+    <aside class="panel calc">
+      <h3>Como as informações são calculadas</h3>
+      <p class="sub">Para cada máquina, o sistema soma a produção automática com as ordens dela</p>
+      <dl>
+        <dt>Produzido</dt><dd>peças da máquina + peças boas de todas as ordens dessa máquina</dd>
+        <dt>Disponibilidade</dt><dd>tempo produzindo ÷ tempo planejado (o tempo de parada da ordem aumenta o tempo perdido)</dd>
+        <dt>Desempenho</dt><dd>tempo ideal (peças ÷ velocidade nominal) ÷ tempo produzindo</dd>
+        <dt>Qualidade</dt><dd>peças boas ÷ (boas + refugo)</dd>
+        <dt>OEE</dt><dd>disponibilidade × desempenho × qualidade</dd>
+        <dt>Progresso da ordem</dt><dd>peças boas ÷ quantidade planejada</dd>
+      </dl>
+      <label class="check" style="margin-top:16px"><input type="checkbox" id="simAtiva" checked> Simulação automática das máquinas ligada</label>
+      <p class="sub" style="margin-top:6px">Desligue para ver só o efeito das ordens que você digitar.</p>
+    </aside>
+  </div>
+
+  <div class="toolbar"><h3>Ordens cadastradas</h3><a class="csvlink" href="/api/export.csv?tipo=ordens" hidden>Exportar CSV das ordens</a></div>
+  <div class="scroll" style="max-height:none">
+    <table class="ot">
+      <thead><tr><th>Ordem</th><th>Produto</th><th>Máquina</th><th>Status</th><th>Progresso</th><th>Refugo</th><th>Parada</th><th>Apontar produção</th></tr></thead>
+      <tbody id="ordensBody"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+{
+const ST = {
+  operando:{nome:"Operando",c:"var(--ok)"},
+  parada:{nome:"Parada",c:"var(--stop)"},
+  manutencao:{nome:"Manutenção",c:"var(--mnt)"},
+  setup:{nome:"Setup",c:"var(--setup)"}
+};
+const ST_ORDEM=["Planejada","Em produção","Concluída"];
+const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const fmt = n => Number(n).toLocaleString("pt-BR",{maximumFractionDigits:2});
+const $ = id => document.getElementById(id);
+let dados = null, filtroStatus = "", filtroSetor = "", demo = null, live = null;
+
+/* =====================================================================
+   Simulador em JS — espelho do app.py, usado só quando o backend Python
+   não está disponível (ex.: link de demonstração).
+   ===================================================================== */
+function Simulador(){
+  const base=[["INJ-01","Injetora 01","Injeção",12],["INJ-02","Injetora 02","Injeção",12],["INJ-03","Injetora 03","Injeção",10],["INJ-04","Injetora 04","Injeção",10],["USI-01","Torno CNC 01","Usinagem",4],["USI-02","Torno CNC 02","Usinagem",4],["USI-03","Centro de Usinagem","Usinagem",3],["EST-01","Prensa 01","Estamparia",20],["EST-02","Prensa 02","Estamparia",20],["EST-03","Prensa 03","Estamparia",18],["MON-01","Linha de Montagem A","Montagem",8],["MON-02","Linha de Montagem B","Montagem",8]];
+  const motivos=[["Falta de material",.3],["Quebra mecânica",.2],["Troca de ferramenta",.18],["Ajuste de qualidade",.14],["Falta de operador",.1],["Falha elétrica",.08]];
+  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const motivo=()=>{let r=Math.random(),a=0;for(const[m,p]of motivos){a+=p;if(r<=a)return m}return motivos[0][0]};
+  const ms=base.map(([id,nome,setor,nominal])=>({id,nome,setor,nominal,status:"operando",motivo:null,desde:0,dur:0,prod:0,ref:0,op:0,plan:0,ideal:0,vel:nominal,temp:rnd(45,60),paradas:0,tx:rnd(.01,.04)}));
+  const porId=Object.fromEntries(ms.map(m=>[m.id,m]));
+  const agoraTxt=()=>new Date().toLocaleString("pt-BR").slice(0,17).replace(",","");
+  let ordens=[
+    ["OP-2026-0001","Tampa plástica 50 mm","INJ-01","Carlos Silva",5000,3200,85,12,"Troca de ferramenta","Em produção"],
+    ["OP-2026-0002","Eixo usinado 20 mm","USI-01","Ana Souza",800,800,14,0,"","Concluída"],
+    ["OP-2026-0003","Suporte metálico L","EST-02","Marcos Lima",12000,4500,160,25,"Falta de material","Em produção"],
+    ["OP-2026-0004","Kit montagem painel","MON-01","Júlia Rocha",1500,0,0,0,"","Planejada"]
+  ].map((o,i)=>({id:i+1,numero:o[0],produto:o[1],maquina_id:o[2],operador:o[3],qtd_planejada:o[4],qtd_boa:o[5],refugo:o[6],parada_min:o[7],motivo_parada:o[8],status:o[9],criada_em:agoraTxt()})).reverse();
+  let nextId=5,simAtiva=true;
+  let rel=new Date();rel.setMinutes(0,0,0);rel=new Date(rel-12*3600e3);
+  let hist=[],evts=[],pecasHora=0,horaAtual=rel.getHours(),ultimo=Date.now();
+  const metaHora=()=>Math.round(ms.reduce((a,m)=>a+m.nominal,0)*51);
+  const hhmm=d=>d.toTimeString().slice(0,5);
+  const evento=m=>{evts.unshift({hora:hhmm(rel),maquina:m.nome,tipo:m.status,motivo:m.motivo});evts.length=Math.min(evts.length,40)};
+  function parar(m,status,mot,min){m.status=status;m.motivo=mot;m.dur=min*60;m.desde=+rel;m.paradas++;m.vel=0;evento(m)}
+  function passo(dt){
+    rel=new Date(+rel+dt*1e3);
+    for(const m of ms){
+      m.plan+=dt;
+      if(m.status==="operando"){
+        m.op+=dt;m.vel+=(m.nominal*rnd(.75,1.02)-m.vel)*.3;
+        const p=m.vel*dt/60,r=p*m.tx*rnd(.5,1.6);m.prod+=p-r;m.ref+=r;pecasHora+=p-r;m.ideal+=p/m.nominal*60;
+        m.temp+=(rnd(58,74)-m.temp)*.1;
+        if(Math.random()<dt/4200){const r2=Math.random(),st=r2<.12?"setup":r2<.2?"manutencao":"parada";
+          parar(m,st,st==="setup"?"Setup / troca de produto":st==="manutencao"?"Manutenção preventiva":motivo(),st==="setup"?rnd(10,25):st==="manutencao"?rnd(20,50):rnd(4,35))}
+      }else{m.temp+=(rnd(30,40)-m.temp)*.05;if((+rel-m.desde)/1e3>=m.dur){m.status="operando";m.motivo=null;m.vel=m.nominal*.6}}
+    }
+    if(rel.getHours()!==horaAtual){hist.push({hora:hhmm(new Date(+rel-3600e3)).slice(0,3)+"00",pecas:Math.round(pecasHora),meta:metaHora()});hist=hist.slice(-12);pecasHora=0;horaAtual=rel.getHours()}
+  }
+  for(let i=0;i<720;i++)passo(60);
+  function calcular(m){
+    const mine=ordens.filter(o=>o.maquina_id===m.id);
+    const s=k=>mine.reduce((a,o)=>a+o[k],0);
+    const tOrd=(s("qtd_boa")+s("refugo"))/m.nominal*60;
+    const boas=m.prod+s("qtd_boa"),ref=m.ref+s("refugo"),plan=m.plan+tOrd+s("parada_min")*60;
+    const ideal=m.ideal+tOrd,opT=m.op+tOrd;
+    const disp=plan?opT/plan:0,des=opT?Math.min(ideal/opT,1):0,q=boas+ref?boas/(boas+ref):1;
+    const at=mine.find(o=>o.status==="Em produção");
+    return{id:m.id,nome:m.nome,setor:m.setor,status:m.status,motivo:m.motivo,parada_min:m.status==="operando"?0:Math.round((+rel-m.desde)/6e3)/10,velocidade:Math.round(m.vel*10)/10,nominal:m.nominal,produzido:Math.floor(boas),refugo:Math.floor(ref),meta:Math.floor(m.nominal*m.plan/60*.85),temperatura:Math.round(m.temp*10)/10,paradas_turno:m.paradas+mine.filter(o=>o.parada_min>0).length,disponibilidade:+(disp*100).toFixed(1),desempenho:+(des*100).toFixed(1),qualidade:+(q*100).toFixed(1),oee:+(disp*des*q*100).toFixed(1),
+      ordem_atual:at?{numero:at.numero,produto:at.produto,progresso:+(Math.min(at.qtd_boa/at.qtd_planejada,1)*100).toFixed(1)}:null};
+  }
+  const int=(v,campo,min=0)=>{const n=Math.floor(Number(v||0));if(!Number.isFinite(n))throw `'${campo}' precisa ser um número`;if(n<min)throw `'${campo}' deve ser no mínimo ${min}`;return n};
+  return{
+    status(){
+      let d=Math.min((Date.now()-ultimo)/1e3,600)*30;ultimo=Date.now();
+      if(simAtiva)while(d>0){const s=Math.min(d,10);passo(s);d-=s}
+      const maqs=ms.map(calcular);
+      const sum=k=>maqs.reduce((a,m)=>a+m[k],0),avg=k=>+(sum(k)/maqs.length).toFixed(1);
+      const prod=sum("produzido"),meta=sum("meta"),ref=sum("refugo"),cont={},oc={};
+      for(const s in ST)cont[s]=maqs.filter(m=>m.status===s).length;
+      for(const s of ST_ORDEM)oc[s]=ordens.filter(o=>o.status===s).length;
+      return{atualizado_em:rel.toLocaleString("pt-BR"),simulacao_ativa:simAtiva,resumo:{produzido:prod,meta,atingimento:meta?+(prod/meta*100).toFixed(1):0,refugo:ref,taxa_refugo:prod?+(ref/(prod+ref)*100).toFixed(2):0,oee:avg("oee"),disponibilidade:avg("disponibilidade"),desempenho:avg("desempenho"),qualidade:avg("qualidade"),status:cont,ritmo_hora:Math.round(pecasHora),meta_hora:metaHora(),total_maquinas:maqs.length,ordens:oc},maquinas:maqs,historico:hist.slice(),eventos:evts.slice(0,15),ordens:ordens.map(o=>({...o}))};
+    },
+    criar(d){
+      const numero=(d.numero||"").trim()||`OP-${new Date().getFullYear()}-${String(nextId).padStart(4,"0")}`;
+      if(!(d.produto||"").trim())throw "Informe o produto";
+      if(!porId[d.maquina_id])throw "Máquina inválida";
+      if(ordens.some(o=>o.numero===numero))throw `Já existe a ordem ${numero}`;
+      const o={id:nextId++,numero,produto:d.produto.trim(),maquina_id:d.maquina_id,operador:(d.operador||"").trim(),qtd_planejada:int(d.qtd_planejada,"Quantidade planejada",1),qtd_boa:int(d.qtd_boa,"Peças boas"),refugo:int(d.refugo,"Refugo"),parada_min:int(d.parada_min,"Tempo de parada"),motivo_parada:"",status:d.status||"Em produção",criada_em:agoraTxt()};
+      o.motivo_parada=o.parada_min?(d.motivo_parada||""):"";
+      ordens.unshift(o);pecasHora+=o.qtd_boa;
+      if(d.parar_agora&&o.parada_min){const mt=o.motivo_parada||"Parada informada na ordem";parar(porId[o.maquina_id],/Manuten/.test(mt)?"manutencao":/Setup/.test(mt)?"setup":"parada",mt,o.parada_min)}
+      return{numero};
+    },
+    apontar(id,d){const o=ordens.find(x=>x.id===id);if(!o)throw "Ordem não encontrada";const b=int(d.add_boa,"Peças boas"),r=int(d.add_refugo,"Refugo");o.qtd_boa+=b;o.refugo+=r;pecasHora+=b;if(d.status)o.status=d.status},
+    excluir(id){ordens=ordens.filter(o=>o.id!==id)},
+    sim(a){simAtiva=a}
+  };
+}
+
+/* =====================================================================
+   Camada de API: usa o backend Python; se não houver, usa o simulador JS
+   ===================================================================== */
+async function chamar(url,metodo,corpo){
+  const r=await fetch(url,{method:metodo,headers:{"Content-Type":"application/json"},body:corpo?JSON.stringify(corpo):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw j.erro||"Erro ao salvar";
+  return j;
+}
+const API={
+  async status(){
+    if(live!==false){
+      try{const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw 0;const j=await r.json();if(!j.resumo)throw 0;live=true;return j}
+      catch(e){if(live===true)throw e;live=false;demo=Simulador()}
+    }
+    return demo.status();
+  },
+  criar:o=>live?chamar("/api/ordens","POST",o):demo.criar(o),
+  apontar:(id,d)=>live?chamar(`/api/ordens/${id}`,"PATCH",d):demo.apontar(id,d),
+  excluir:id=>live?chamar(`/api/ordens/${id}`,"DELETE"):demo.excluir(id),
+  sim:a=>live?chamar("/api/simulacao","POST",{ativa:a}):demo.sim(a)
+};
+
+/* ---------- Render do painel ---------- */
+function render(){
+  if(!dados) return;
+  $("modo").classList.toggle("demo",!live);
+  $("modoTxt").textContent=live?"Ao vivo":"Demonstração";
+  document.querySelectorAll(".csvlink").forEach(a=>a.hidden=!live);
+  const r=dados.resumo,s=r.status,paradas=s.parada+s.manutencao+s.setup,oc=r.ordens;
+  $("hora").textContent=dados.atualizado_em.split(" ").pop();
+  $("titulo").textContent = paradas
+    ? `${paradas} de ${r.total_maquinas} máquinas sem produzir · OEE ${fmt(r.oee)}%`
+    : `Todas as ${r.total_maquinas} máquinas operando · OEE ${fmt(r.oee)}%`;
+  $("subtitulo").textContent=`${oc["Em produção"]} ordens em produção · ${oc["Planejada"]} planejadas · ${oc["Concluída"]} concluídas${dados.simulacao_ativa?"":" · simulação pausada"}`;
+
+  $("kpis").innerHTML=[
+    ["OEE médio",`${fmt(r.oee)}%`,`D ${fmt(r.disponibilidade)}% · P ${fmt(r.desempenho)}% · Q ${fmt(r.qualidade)}%`,r.oee],
+    ["Produzido no turno",fmt(r.produzido),`${fmt(r.atingimento)}% da meta de ${fmt(r.meta)} peças`,Math.min(r.atingimento,100)],
+    ["Máquinas operando",`${s.operando}/${r.total_maquinas}`,`${s.parada} parada${s.parada===1?"":"s"} · ${s.manutencao} manutenção · ${s.setup} setup`,s.operando/r.total_maquinas*100],
+    ["Refugo",`${fmt(r.taxa_refugo)}%`,`${fmt(r.refugo)} peças descartadas`,null],
+  ].map(([l,v,sub,pct])=>`<div class="kpi"><div class="l">${l}</div><div class="num">${esc(v)}</div><div class="s">${esc(sub)}</div>${pct!=null?`<div class="bar"><b style="width:${pct}%"></b></div>`:""}</div>`).join("");
+
+  const stops=dados.maquinas.filter(m=>m.status!=="operando").sort((a,b)=>b.parada_min-a.parada_min);
+  $("stops").innerHTML=stops.length?stops.map(m=>`<li style="--c:${ST[m.status].c}"><span class="t">${esc(m.nome)}</span><span class="d">${Math.round(m.parada_min)} min</span><span class="m">${esc(ST[m.status].nome)} · ${esc(m.motivo)}</span></li>`).join(""):`<li class="empty" style="border:0">Nenhuma máquina parada no momento.</li>`;
+
+  renderFiltros();
+  const lista=dados.maquinas.filter(m=>(!filtroStatus||m.status===filtroStatus)&&(!filtroSetor||m.setor===filtroSetor));
+  $("machines").innerHTML=lista.length?lista.map(m=>{
+    const st=ST[m.status],pct=m.meta?Math.min(m.produzido/m.meta*100,100):0,o=m.ordem_atual;
+    return `<article class="mc" style="--c:${st.c}">
+      <div class="top"><span class="n">${esc(m.nome)}</span><span class="tag">${st.nome}</span></div>
+      <div class="id">${esc(m.id)} · ${esc(m.setor)}</div>
+      <div class="why">${m.status==="operando"?"":esc(m.motivo)+" · "+Math.round(m.parada_min)+" min"}</div>
+      ${o?`<div class="op"><b>${esc(o.numero)}</b> · ${esc(o.produto)} · ${fmt(o.progresso)}%</div>`:""}
+      <div class="row"><span>OEE</span><b>${fmt(m.oee)}%</b></div>
+      <div class="row"><span>Velocidade</span><b>${fmt(m.velocidade)} / ${m.nominal} pç/min</b></div>
+      <div class="row"><span>Produzido / meta</span><b>${fmt(m.produzido)} / ${fmt(m.meta)}</b></div>
+      <div class="row"><span>Temperatura</span><b>${fmt(m.temperatura)} °C</b></div>
+      <div class="row"><span>Paradas no turno</span><b>${m.paradas_turno}</b></div>
+      <div class="bar"><b style="width:${pct}%"></b></div>
+    </article>`}).join(""):`<p class="empty">Nenhuma máquina neste filtro.</p>`;
+
+  const rk=[...dados.maquinas].sort((a,b)=>b.oee-a.oee);
+  $("rank").innerHTML=rk.map(m=>{const c=m.oee>=75?"var(--ok)":m.oee>=60?"var(--mnt)":"var(--stop)";
+    return `<div class="rk"><span class="nm" title="${esc(m.nome)}">${esc(m.nome)}</span><span class="tr"><b style="width:${Math.min(m.oee,100)}%;background:${c}"></b></span><span class="v">${fmt(m.oee)}%</span></div>`}).join("");
+
+  $("eventos").innerHTML=dados.eventos.length?dados.eventos.map(e=>`<tr><td>${esc(e.hora)}</td><td>${esc(e.maquina)}</td><td style="color:${ST[e.tipo]?.c||"inherit"}">${esc(e.motivo)}</td></tr>`).join(""):`<tr><td colspan="3" class="empty">Sem eventos ainda.</td></tr>`;
+
+  draw();
+  renderOrdens();
+}
+
+function renderFiltros(){
+  const s=dados.resumo.status;
+  const opts=[["","Todas",dados.maquinas.length],...Object.keys(ST).map(k=>[k,ST[k].nome,s[k]])];
+  $("fStatus").innerHTML=opts.map(([k,n,c])=>`<button class="chip" data-s="${k}" aria-pressed="${filtroStatus===k}">${n} (${c})</button>`).join("");
+  const sel=$("fSetor");
+  if(sel.options.length===1){
+    [...new Set(dados.maquinas.map(m=>m.setor))].forEach(st=>{const o=document.createElement("option");o.value=st;o.textContent=st;sel.appendChild(o)});
+  }
+  const mq=$("oMaquina");
+  if(!mq.options.length){
+    dados.maquinas.forEach(m=>{const o=document.createElement("option");o.value=m.id;o.textContent=`${m.nome} (${m.id})`;mq.appendChild(o)});
+  }
+}
+
+/* ---------- Tabela de ordens ---------- */
+let editando=false;
+function renderOrdens(){
+  if(editando||!dados) return; // não redesenha enquanto o usuário digita na tabela
+  const nome=Object.fromEntries(dados.maquinas.map(m=>[m.id,m.nome]));
+  $("ordensBody").innerHTML=dados.ordens.length?dados.ordens.map(o=>{
+    const p=Math.min(o.qtd_boa/o.qtd_planejada*100,100);
+    return `<tr data-id="${Number(o.id)}">
+      <td><b>${esc(o.numero)}</b><br><small style="color:var(--muted)">${esc(o.criada_em)}</small></td>
+      <td>${esc(o.produto)}<br><small style="color:var(--muted)">${esc(o.operador)}</small></td>
+      <td>${esc(nome[o.maquina_id]||o.maquina_id)}</td>
+      <td><select class="stSel" aria-label="Status da ordem">${ST_ORDEM.map(s=>`<option${s===o.status?" selected":""}>${s}</option>`).join("")}</select></td>
+      <td class="prog">${fmt(o.qtd_boa)} / ${fmt(o.qtd_planejada)}<div class="bar"><b style="width:${p}%"></b></div></td>
+      <td>${fmt(o.refugo)}</td>
+      <td>${o.parada_min?`${fmt(o.parada_min)} min<br><small style="color:var(--muted)">${esc(o.motivo_parada)}</small>`:"—"}</td>
+      <td><div class="ap"><input type="number" min="0" inputmode="numeric" placeholder="boas" class="apB" aria-label="Peças boas"><input type="number" min="0" inputmode="numeric" placeholder="refugo" class="apR" aria-label="Refugo"><button class="btn sm apBtn" type="button">Apontar</button><button class="btn sm del" type="button">Excluir</button></div></td>
+    </tr>`}).join(""):`<tr><td colspan="8" class="empty">Nenhuma ordem cadastrada.</td></tr>`;
+}
+const corpo=$("ordensBody");
+corpo.addEventListener("focusin",e=>{if(e.target.matches("input"))editando=true});
+corpo.addEventListener("focusout",e=>{setTimeout(()=>{if(!corpo.contains(document.activeElement))editando=false},150)});
+corpo.addEventListener("click",async e=>{
+  const tr=e.target.closest("tr[data-id]");if(!tr)return;const id=Number(tr.dataset.id);
+  try{
+    if(e.target.matches(".apBtn")){
+      const b=tr.querySelector(".apB").value,r=tr.querySelector(".apR").value;
+      if(!Number(b)&&!Number(r))return mostrar("err","Digite as peças boas e/ou refugo para apontar.");
+      await API.apontar(id,{add_boa:b||0,add_refugo:r||0});
+      mostrar("ok",`Apontamento salvo: +${fmt(b||0)} peças boas, +${fmt(r||0)} refugo.`);
+    }else if(e.target.matches(".del")){
+      await API.excluir(id);mostrar("ok","Ordem excluída; o painel foi recalculado.");
+    }else return;
+    editando=false;await ciclo();
+  }catch(err){mostrar("err",String(err))}
+});
+corpo.addEventListener("change",async e=>{
+  if(!e.target.matches(".stSel"))return;
+  const id=Number(e.target.closest("tr").dataset.id);
+  try{await API.apontar(id,{status:e.target.value});editando=false;await ciclo()}catch(err){mostrar("err",String(err))}
+});
+
+/* ---------- Formulário ---------- */
+function mostrar(tipo,html,lista){
+  $("msg").innerHTML=`<div class="msg ${tipo}">${tipo==="ok"?html:esc(html)}${lista?`<ul>${lista.map(l=>`<li>${l}</li>`).join("")}</ul>`:""}</div>`;
+}
+$("btnExemplo").addEventListener("click",()=>{
+  const prods=["Tampa plástica 50 mm","Bucha de nylon 12 mm","Engrenagem Z20","Chapa estampada 2 mm","Conector elétrico 4 vias","Kit montagem painel"];
+  const ops=["Carlos Silva","Ana Souza","Marcos Lima","Júlia Rocha","Pedro Alves"];
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  const plan=pick([1000,2000,3000,5000]);
+  $("oNumero").value="";$("oStatus").value="Em produção";
+  $("oProduto").value=pick(prods);$("oMaquina").selectedIndex=Math.floor(Math.random()*$("oMaquina").options.length);
+  $("oOperador").value=pick(ops);$("oPlan").value=plan;
+  $("oBoa").value=Math.round(plan*(.3+Math.random()*.5));$("oRef").value=Math.round(plan*.02);
+  $("oParada").value=15;$("oMotivo").value="Falta de material";$("oPararAgora").checked=true;
+});
+$("formOrdem").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const f=new FormData(e.target),o=Object.fromEntries(f.entries());
+  o.parar_agora=$("oPararAgora").checked;
+  if(!o.produto.trim())return mostrar("err","Informe o produto.");
+  if(!(Number(o.qtd_planejada)>=1))return mostrar("err","Informe a quantidade planejada (mínimo 1).");
+  if(Number(o.parada_min)>0&&!o.motivo_parada)return mostrar("err","Escolha o motivo da parada.");
+  const antes=dados.maquinas.find(m=>m.id===o.maquina_id);
+  try{
+    const res=await API.criar(o);
+    await ciclo();
+    const dep=dados.maquinas.find(m=>m.id===o.maquina_id);
+    mostrar("ok",`<b>Ordem ${esc(res.numero)} salva.</b> Efeito em ${esc(dep.nome)}:`,[
+      `Produzido: ${fmt(antes.produzido)} → ${fmt(dep.produzido)}`,
+      `Refugo: ${fmt(antes.refugo)} → ${fmt(dep.refugo)}`,
+      `OEE: ${fmt(antes.oee)}% → ${fmt(dep.oee)}%`,
+      `Status: ${ST[antes.status].nome} → ${ST[dep.status].nome}`]);
+    e.target.reset();$("oPlan").value="";
+  }catch(err){mostrar("err",String(err))}
+});
+$("simAtiva").addEventListener("change",async e=>{try{await API.sim(e.target.checked);await ciclo()}catch(err){mostrar("err",String(err))}});
+
+/* ---------- Gráfico ---------- */
+const svg=$("chart");
+function draw(){
+  if(!dados) return;
+  const W=svg.clientWidth,H=svg.clientHeight; if(!W||!H) return;
+  const pts=[...dados.historico.slice(-11),{hora:"agora",pecas:dados.resumo.ritmo_hora,meta:dados.resumo.meta_hora,atual:true}];
+  const pad={l:W<520?8:46,r:8,t:12,b:26};
+  const max=Math.max(...pts.map(p=>Math.max(p.pecas,p.meta)))*1.12||1;
+  const iw=W-pad.l-pad.r,ih=H-pad.t-pad.b,bw=iw/pts.length;
+  const y=v=>pad.t+ih-v/max*ih;
+  let g="";
+  if(W>=520){for(let i=0;i<=4;i++){const v=max/4*i;g+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pad.l-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(Math.round(v))}</text>`}}
+  pts.forEach((p,i)=>{
+    const x=pad.l+i*bw+bw*.15,w=bw*.7,h=ih-(y(p.pecas)-pad.t);
+    g+=`<rect x="${x}" y="${y(p.pecas)}" width="${w}" height="${Math.max(h,0)}" rx="3" fill="var(--cobalt)" opacity="${p.atual?.45:p.pecas>=p.meta?1:.8}"><title>${esc(p.hora)}: ${fmt(p.pecas)} peças</title></rect>`;
+    if(W>=520||i%2===0) g+=`<text x="${x+w/2}" y="${H-8}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(p.hora)}</text>`;
+  });
+  const metaY=y(pts[0]?.meta||0);
+  g+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${metaY}" y2="${metaY}" stroke="var(--stop)" stroke-width="2" stroke-dasharray="6 4"/>`;
+  svg.innerHTML=g;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+
+/* ---------- Abas (#painel / #ordens) ---------- */
+function rota(){
+  const ord=location.hash==="#ordens";
+  $("viewPainel").hidden=ord;$("viewOrdens").hidden=!ord;
+  $("tabPainel").setAttribute("aria-current",ord?"false":"page");
+  $("tabOrdens").setAttribute("aria-current",ord?"page":"false");
+  if(!ord) requestAnimationFrame(draw);
+}
+addEventListener("hashchange",rota);rota();
+
+$("fStatus").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!b)return;filtroStatus=b.dataset.s;render()});
+$("fSetor").addEventListener("change",e=>{filtroSetor=e.target.value;render()});
+
+async function ciclo(){try{dados=await API.status();$("simAtiva").checked=dados.simulacao_ativa;render()}catch(e){$("modoTxt").textContent="Sem conexão"}}
+ciclo();setInterval(ciclo,2000);
+}
+</script>
+</body>
+</html>
